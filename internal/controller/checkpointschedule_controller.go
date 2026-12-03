@@ -54,9 +54,10 @@ type CheckpointScheduleReconciler struct {
 	RestConfig *rest.Config
 	// Checkpointer overrides the default kubelet-proxy checkpoint creator;
 	// used by tests.
-	Checkpointer   Checkpointer
-	activeTriggers map[string][]Stoppable
-	mu             sync.Mutex
+	Checkpointer      Checkpointer
+	activeTriggers    map[string][]Stoppable
+	triggerGeneration map[string]int64
+	mu                sync.Mutex
 }
 
 func (r *CheckpointScheduleReconciler) checkpointer() Checkpointer {
@@ -108,7 +109,12 @@ func (r *CheckpointScheduleReconciler) Reconcile(
 	// driven by the reconcile loop itself and need no goroutine
 	r.mu.Lock()
 	_, running := r.activeTriggers[key]
+	stale := running && r.triggerGeneration[key] != schedule.Generation
 	r.mu.Unlock()
+	if stale {
+		r.stopTriggers(key)
+		running = false
+	}
 	if !running {
 		var triggers []Stoppable
 
@@ -134,7 +140,11 @@ func (r *CheckpointScheduleReconciler) Reconcile(
 		if r.activeTriggers == nil {
 			r.activeTriggers = make(map[string][]Stoppable)
 		}
+		if r.triggerGeneration == nil {
+			r.triggerGeneration = make(map[string]int64)
+		}
 		r.activeTriggers[key] = triggers
+		r.triggerGeneration[key] = schedule.Generation
 		r.mu.Unlock()
 	}
 
@@ -192,6 +202,7 @@ func (r *CheckpointScheduleReconciler) stopTriggers(key string) {
 		t.Stop()
 	}
 	delete(r.activeTriggers, key)
+	delete(r.triggerGeneration, key)
 }
 
 func (r *CheckpointScheduleReconciler) SetupWithManager(mgr ctrl.Manager) error {
