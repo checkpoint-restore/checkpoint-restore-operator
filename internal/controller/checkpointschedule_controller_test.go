@@ -224,6 +224,42 @@ var _ = Describe("CheckpointScheduleReconciler lifecycle", func() {
 		r.stopTriggers(key)
 	})
 
+	It("restarts the poll-based triggers when the spec changes", func() {
+		schedule := &v1.CheckpointSchedule{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "test-schedule", Namespace: "default",
+				Generation: 1,
+				Finalizers: []string{checkpointScheduleFinalizer},
+			},
+			Spec: v1.CheckpointScheduleSpec{
+				Namespace: "default",
+				Selector:  metav1.LabelSelector{MatchLabels: map[string]string{"app": "test"}},
+				Triggers:  v1.TriggersSpec{OnAnnotation: true},
+			},
+		}
+		c := fake.NewClientBuilder().WithScheme(scheme.Scheme).
+			WithObjects(schedule).WithStatusSubresource(schedule).Build()
+		r := &CheckpointScheduleReconciler{Client: c, Scheme: scheme.Scheme, Checkpointer: mock}
+		key := req.String()
+
+		_, err := r.Reconcile(context.Background(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.activeTriggers[key]).To(HaveLen(1))
+		old := r.activeTriggers[key][0].(*AnnotationTrigger)
+
+		updated := &v1.CheckpointSchedule{}
+		Expect(c.Get(context.Background(), req.NamespacedName, updated)).To(Succeed())
+		updated.Spec.Triggers.OnKubernetesEvents = []string{EventNodeDrain}
+		updated.Generation = 2
+		Expect(c.Update(context.Background(), updated)).To(Succeed())
+
+		_, err = r.Reconcile(context.Background(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.activeTriggers[key]).To(HaveLen(2))
+		Expect(old.stopCh).To(BeClosed())
+		r.stopTriggers(key)
+	})
+
 	It("retries the status update on conflict without checkpointing again", func() {
 		schedule := &v1.CheckpointSchedule{
 			ObjectMeta: metav1.ObjectMeta{
