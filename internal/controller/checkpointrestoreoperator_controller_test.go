@@ -374,6 +374,33 @@ var _ = Describe("handleCheckpointsForLevel - checkpoint pinning", func() {
 		Expect(deletablePath).NotTo(BeAnExistingFile())
 	})
 
+	DescribeTable("keeps archives of other namespaces whose file names match",
+		func(level string, target, other checkpointDetails) {
+			own := makeCheckpointArchive(dir, target.pod, target.namespace, target.container, ts(1), 1024, false)
+			foreign := makeCheckpointArchive(dir, other.pod, other.namespace, other.container, ts(0), 1024, false)
+
+			policy := Policy{
+				RetainOrphan:      true,
+				MaxCheckpoints:    1,
+				MaxCheckpointSize: resource.MustParse("100Gi"),
+				MaxTotalSize:      resource.MustParse("100Gi"),
+			}
+			handleCheckpointsForLevel(devNull, &target, level, policy)
+
+			Expect(own).To(BeAnExistingFile())
+			Expect(foreign).To(BeAnExistingFile())
+		},
+		Entry("namespace prod and namespace prod-eu", "namespace",
+			checkpointDetails{namespace: "prod", pod: "web-0", container: "app"},
+			checkpointDetails{namespace: "prod-eu", pod: "db-0", container: "app"}),
+		Entry("the same pod name in prod and prod-eu", "pod",
+			checkpointDetails{namespace: "prod", pod: "web-0", container: "app"},
+			checkpointDetails{namespace: "prod-eu", pod: "web-0", container: "app"}),
+		Entry("container eu-app in prod and container app in prod-eu", "container",
+			checkpointDetails{namespace: "prod", pod: "web-0", container: "eu-app"},
+			checkpointDetails{namespace: "prod-eu", pod: "web-0", container: "app"}),
+	)
+
 	It("skips archives with unreadable metadata during retention scans without logging errors", func() {
 		base := ts(1)
 		unreadable := makeCheckpointArchiveWithoutIdentity(dir, "mypod", "default", "mycontainer", base)
