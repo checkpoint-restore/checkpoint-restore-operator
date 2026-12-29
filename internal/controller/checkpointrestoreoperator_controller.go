@@ -682,6 +682,12 @@ func (policies policySnapshot) handleCheckpointsForLevel(log logr.Logger, detail
 			continue
 		}
 
+		// Names can contain dashes, so the glob for namespace "prod" also
+		// matches archives from namespace "prod-eu".
+		if archiveDetails.namespace != details.namespace {
+			continue
+		}
+
 		if (level == "pod" && policies.findContainerPolicy(archiveDetails) != nil) ||
 			(level == "namespace" && (policies.findContainerPolicy(archiveDetails) != nil || policies.findPodPolicy(archiveDetails) != nil)) {
 			continue
