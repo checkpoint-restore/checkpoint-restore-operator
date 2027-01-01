@@ -57,6 +57,7 @@ type CheckpointScheduleReconciler struct {
 	Checkpointer   Checkpointer
 	activeTriggers map[string][]Stoppable
 	mu             sync.Mutex
+	statusMu       sync.Mutex
 }
 
 func (r *CheckpointScheduleReconciler) checkpointer() Checkpointer {
@@ -102,7 +103,7 @@ func (r *CheckpointScheduleReconciler) Reconcile(
 
 	logger.Info("reconciling", "name", schedule.Name)
 
-	creator := r.checkpointer()
+	creator := r.statusRecorder(req.NamespacedName)
 
 	// start the poll-based triggers once; periodic checkpoints below are
 	// driven by the reconcile loop itself and need no goroutine
@@ -165,7 +166,7 @@ func (r *CheckpointScheduleReconciler) reconcileInterval(
 		return ctrl.Result{RequeueAfter: next.Sub(now)}, nil
 	}
 
-	created := runScheduledCheckpoints(ctx, r.Client, creator, schedule)
+	runScheduledCheckpoints(ctx, r.Client, creator, schedule)
 
 	// the checkpoints have already been taken at this point: retry the
 	// status update on conflict so a concurrent writer cannot cause the next
@@ -176,7 +177,6 @@ func (r *CheckpointScheduleReconciler) reconcileInterval(
 			return err
 		}
 		latest.Status.LastCheckpointTime = &metav1.Time{Time: now}
-		latest.Status.CheckpointsCreated += int(created)
 		return r.Status().Update(ctx, latest)
 	}); err != nil {
 		return ctrl.Result{}, err
